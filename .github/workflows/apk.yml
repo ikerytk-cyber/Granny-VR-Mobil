@@ -19,6 +19,10 @@ jobs:
           npm i -D @capacitor/cli@7
           npx cap init GrannyVRMobi com.ejemplo.juego --web-dir=www
           npx cap add android
+          npm i -D @capacitor/assets
+          mkdir -p assets
+          cp icon.png assets/logo.png
+          npx capacitor-assets generate --android
           sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n<application|' android/app/src/main/AndroidManifest.xml
           npx cap sync
           cd android && ./gradlew assembleDebug
