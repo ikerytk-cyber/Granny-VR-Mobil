@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>La casa del velador</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#120f1c;color:#f3e9c9;font-family:Georgia,serif;touch-action:none}
+canvas{display:block}video{display:none}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#120f1c;gap:12px;text-align:center;padding:16px;z-index:3}
+button{font:18px Georgia,serif;padding:12px 24px;border:2px solid #e8b04a;background:#2b2440;color:#f3e9c9;border-radius:6px}
+#joy{position:fixed;left:24px;bottom:24px;width:110px;height:110px;border-radius:50%;border:2px solid #e8b04a;display:none}
+#knob{position:absolute;left:33px;top:33px;width:44px;height:44px;border-radius:50%;background:#e8b04a}
+#msg{position:fixed;top:8px;width:100%;text-align:center;pointer-events:none}
+</style></head><body>
+<div id="menu"><h1>La casa del velador</h1>
+<p>Busca la llave y sal por la puerta verde sin que te atrape.<br>Señala con el índice para caminar. Junta pulgar e índice para agarrar.</p>
+<button id="bvr">Jugar en VR (visor)</button><button id="bflat">Jugar en pantalla</button></div>
+<div id="msg"></div><div id="joy"><div id="knob"></div></div>
+<video id="cam" playsinline muted></video>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+const $=id=>document.getElementById(id),V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);document.body.appendChild(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x120f1c);S.fog=new THREE.Fog(0x120f1c,4,13);
+const C=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,50);S.add(C);
+const stereo=new THREE.StereoCamera();stereo.aspect=.5;
+S.add(new THREE.HemisphereLight(0x9a8fc0,0x3a2a20,.55));
+const lamp=new THREE.PointLight(0xffd28a,.9,8);C.add(lamp);
+
+const walls=[];
+function box(x,z,w,d,h,color,solid=true,y=h/2){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color}));m.position.set(x,y,z);S.add(m);if(solid)walls.push({x,z,w:w/2,d:d/2,m});return m}
+box(0,0,12,12,.1,0x6b4a32,false,-.05);box(0,0,12,12,.1,0x2a2436,false,2.65);
+const P=0x8d8468;
+box(0,-6,12,.2,2.6,P);box(0,6,12,.2,2.6,P);box(-6,0,.2,12,2.6,P);box(6,0,.2,12,2.6,P);
+box(-4.5,-1.5,3,.2,2.6,P);box(0,-1.5,3.6,.2,2.6,P);box(4.5,-1.5,3,.2,2.6,P);
+box(-4.5,2,3,.2,2.6,P);box(1,2,5,.2,2.6,P);box(5.4,2,1.2,.2,2.6,P);
+box(0,-4.6,.2,2.8,2.6,P);
+box(-4.8,-4.8,1.4,2,.5,0x7a2e3a);box(-1,-5.5,1.2,.6,1.8,0x4a3020);          // cama y ropero
+box(4.8,-4.8,1.4,2,.5,0x2e4f7a);box(1,-5.5,1.6,.7,.8,0x5a3c26);              // cama y escritorio
+box(-5.5,.2,.7,2,.9,0xb8b4a8);box(-3,.3,1.3,1,.75,0x70482c);                 // cocina y mesa
+box(3,.2,2.2,.8,.6,0x4f6b45);box(5.6,.3,.5,1.2,2,0x3d2a1c);                  // sofá y estante
+box(-2,4,1,1,1,0x8a6a3a);box(3,4.3,.9,.9,1.2,0x6a4a2a);                      // cajas
+
+const door=box(-4,5.88,1.3,.12,2.2,0x2f8f55);
+const key=new THREE.Group(),gold=new THREE.MeshBasicMaterial({color:0xffd23f});
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.08,.02,8,16),gold),bar=new THREE.Mesh(new THREE.BoxGeometry(.22,.035,.035),gold);
+bar.position.x=.18;key.add(ring,bar);S.add(key);
+const spots=[V(-4.8,.65,-4.3),V(1,.95,-5.4),V(4.8,.65,-4.3),V(-3,.9,.3),V(5.2,.8,3.5)];
+
+const foe=new THREE.Group(),dark=new THREE.MeshLambertMaterial({color:0x07060a});
+const body=new THREE.Mesh(new THREE.CylinderGeometry(.18,.4,1.7,8),dark);body.position.y=.85;
+const head=new THREE.Mesh(new THREE.SphereGeometry(.24,12,10),dark);head.position.y=1.9;foe.add(body,head);
+for(const s of[-.08,.08]){const e=new THREE.Mesh(new THREE.SphereGeometry(.04),new THREE.MeshBasicMaterial({color:0x8ff5ff,fog:false}));e.position.set(s,1.93,.22);foe.add(e)}
+S.add(foe);
+
+// aviso dentro del visor
+const cv=document.createElement('canvas');cv.width=512;cv.height=96;const g=cv.getContext('2d'),tx=new THREE.CanvasTexture(cv);
+const hud=new THREE.Mesh(new THREE.PlaneGeometry(.8,.15),new THREE.MeshBasicMaterial({map:tx,transparent:true,depthTest:false}));
+hud.position.set(0,.28,-1);hud.renderOrder=9;C.add(hud);
+let said='';function say(t){if(t===said)return;said=t;$('msg').textContent=vr?'':t;g.clearRect(0,0,512,96);g.font='30px Georgia';g.textAlign='center';g.fillStyle='#fff2c0';g.fillText(t,256,58);tx.needsUpdate=true}
+
+const mark=new THREE.Mesh(new THREE.RingGeometry(.15,.22,24),new THREE.MeshBasicMaterial({color:0xe8b04a,side:2}));
+mark.rotation.x=-Math.PI/2;mark.visible=false;S.add(mark);
+
+// manos
+const hands=[0,1].map(()=>{const h=new THREE.Group(),m=new THREE.MeshBasicMaterial({color:0xf0c8a0,depthTest:false});
+h.pts=[...Array(21)].map(()=>{const s=new THREE.Mesh(new THREE.SphereGeometry(.007,8,6),m);s.renderOrder=8;h.add(s);return s});h.visible=false;C.add(h);return h});
+
+let vr=false,on=false,hasKey=false,over=0,target=null,pinched=false,yaw=0,pitch=0,joy={x:0,y:0},mirror=false,seen=0;
+const me=V(0,1.6,4);
+function reset(){me.set(0,1.6,4);foe.position.set(4,0,-3);hasKey=false;over=0;target=null;key.visible=true;door.visible=true;door.position.x=-4;key.position.copy(spots[Math.random()*spots.length|0]);said=''}
+function hit(x,z,r){return walls.some(w=>w.m.visible&&Math.abs(x-w.x)<w.w+r&&Math.abs(z-w.z)<w.d+r)}
+function move(o,dx,dz,r){if(!hit(o.x+dx,o.z,r))o.x+=dx;if(!hit(o.x,o.z+dz,r))o.z+=dz}
+function grab(){if(key.visible&&Math.hypot(key.position.x-me.x,key.position.z-me.z)<1.7){key.visible=false;hasKey=true}}
+const ray=new THREE.Raycaster();
+function aim(nx,ny){C.updateMatrixWorld();ray.setFromCamera({x:nx,y:ny},C);const d=ray.ray.direction,o=ray.ray.origin;
+let t=d.y<-.12?-o.y/d.y:3/Math.max(.2,Math.hypot(d.x,d.z));t=Math.min(t,5);return V(o.x+d.x*t,.02,o.z+d.z*t)}
+
+function onHands(res){const L=res.multiHandLandmarks||[];let point=false,pinch=false;seen=performance.now();
+hands.forEach((h,i)=>{const l=L[i];h.visible=!!l;if(!l)return;
+const th=Math.tan(C.fov*Math.PI/360),asp=vr?innerWidth/2/innerHeight:C.aspect;
+l.forEach((p,j)=>{const x=(mirror?1-p.x:p.x)*2-1,y=1-p.y*2,z=.5+p.z*.3;h.pts[j].position.set(x*th*asp*z,y*th*z,-z)});
+const D=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y,l[a].z-l[b].z),size=D(0,9),up=t=>D(0,t)>D(0,t-2)*1.15;
+if(D(4,8)<size*.3)pinch=true;
+else if(up(8)&&!up(12)&&!up(16)){point=true;target=aim((mirror?1-l[8].x:l[8].x)*2-1,1-l[8].y*2)}});
+if(!point)target=null;if(pinch&&!pinched)grab();pinched=pinch}
+
+async function camera(){try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:640,height:480}});
+mirror=s.getVideoTracks()[0].getSettings().facingMode!=='environment';const v=$('cam');v.srcObject=s;await v.play();
+const H=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});
+H.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.5});H.onResults(onHands);
+const loop=async()=>{await H.send({image:v});requestAnimationFrame(loop)};loop()}catch(e){alert('Sin hand tracking: permite la cámara y abre el juego con https. Puedes usar el joystick.')}}
+
+// giroscopio
+let ori=null;const q1=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),q0=new THREE.Quaternion(),e=new THREE.Euler(),rad=Math.PI/180;
+function gyro(){addEventListener('deviceorientation',ev=>{if(ev.alpha!==null)ori=ev})}
+async function start(isVR){vr=isVR;on=true;$('menu').style.display='none';$('joy').style.display='block';reset();
+try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(x){}
+gyro();camera();
+if(vr){try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(x){}}}
+$('bvr').onclick=()=>start(true);$('bflat').onclick=()=>start(false);
+
+// joystick, arrastrar para mirar, tocar el piso para caminar
+let jid=null,look=null,tap=null;
+const setJoy=ev=>{const r=$('joy').getBoundingClientRect();let x=(ev.clientX-r.left-55)/45,y=(ev.clientY-r.top-55)/45,n=Math.max(1,Math.hypot(x,y));joy={x:x/n,y:y/n};$('knob').style.transform=`translate(${joy.x*33}px,${joy.y*33}px)`};
+$('joy').onpointerdown=ev=>{jid=ev.pointerId;setJoy(ev)};
+R.domElement.onpointerdown=ev=>{look={id:ev.pointerId,x:ev.clientX,y:ev.clientY,m:0};grab()};
+addEventListener('pointermove',ev=>{if(ev.pointerId===jid)setJoy(ev);else if(look&&ev.pointerId===look.id){const dx=ev.clientX-look.x,dy=ev.clientY-look.y;yaw+=dx*.005;pitch=Math.max(-1.2,Math.min(1.2,pitch+dy*.005));look.m+=Math.abs(dx)+Math.abs(dy);look.x=ev.clientX;look.y=ev.clientY}});
+addEventListener('pointerup',ev=>{if(ev.pointerId===jid){jid=null;joy={x:0,y:0};$('knob').style.transform=''}else if(look&&ev.pointerId===look.id){if(look.m<8&&!vr)tap=aim(ev.clientX/innerWidth*2-1,1-ev.clientY/innerHeight*2);look=null}});
+addEventListener('resize',()=>{R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix()});
+
+const clock=new THREE.Clock();
+R.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),now=performance.now();
+if(ori){e.set(ori.beta*rad,ori.alpha*rad,-ori.gamma*rad,'YXZ');C.quaternion.setFromEuler(e).multiply(q1).multiply(q0.setFromAxisAngle(V(0,0,1),-(screen.orientation?screen.orientation.angle:window.orientation||0)*rad));C.quaternion.premultiply(q0.setFromAxisAngle(V(0,1,0),yaw))}
+else C.rotation.set(pitch,yaw,0,'YXZ');
+if(now-seen>600){target=null;hands.forEach(h=>h.visible=false)}
+if(on&&!over){const f=C.getWorldDirection(V(0,0,0));f.y=0;f.normalize();let x=joy.x,y=joy.y;
+const pad=[...(navigator.getGamepads?navigator.getGamepads():[])].find(p=>p);
+if(pad){if(Math.abs(pad.axes[0])>.2)x=pad.axes[0];if(Math.abs(pad.axes[1])>.2)y=pad.axes[1];if(pad.buttons[0].pressed)grab()}
+let mx=-f.x*y-f.z*x,mz=-f.z*y+f.x*x;
+const go=target||tap;mark.visible=!!go;
+if(x||y)tap=null;else if(go){mark.position.copy(go);const dx=go.x-me.x,dz=go.z-me.z,n=Math.hypot(dx,dz);if(n>.25){mx=dx/n;mz=dz/n}else tap=null}
+move(me,mx*1.7*dt,mz*1.7*dt,.25);
+const dx=me.x-foe.position.x,dz=me.z-foe.position.z,n=Math.hypot(dx,dz),sp=(hasKey?.6:.4)*dt;
+// el velador atraviesa las paredes, pero despacio
+foe.position.x+=dx/n*sp;foe.position.z+=dz/n*sp;foe.rotation.y=Math.atan2(dx,dz);
+if(n<.55){over=now;say('Te atrapó el velador');}
+else if(hasKey&&Math.hypot(me.x+4,me.z-5.8)<1.3){over=now;door.visible=false;say('¡Escapaste!')}
+else say(hasKey?'Ve a la puerta verde':'Busca la llave dorada')}
+else if(on&&now-over>4000){reset();tap=null}
+key.rotation.y+=dt*2;C.position.copy(me);
+if(vr){C.updateMatrixWorld();C.aspect=innerWidth/innerHeight;stereo.update(C);const w=innerWidth/2,h=innerHeight;R.setScissorTest(true);
+[stereo.cameraL,stereo.cameraR].forEach((c,i)=>{R.setViewport(i*w,0,w,h);R.setScissor(i*w,0,w,h);R.render(S,c)})}
+else{R.setScissorTest(false);R.setViewport(0,0,innerWidth,innerHeight);R.render(S,C)}});
+</script></body></html>
